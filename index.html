@@ -50,6 +50,9 @@ dt{color:var(--suave)} dd{margin:0;text-align:right;word-break:break-word}
 .lista li{padding:12px 14px;border-bottom:1px solid var(--linea);display:flex;flex-direction:column;gap:2px;cursor:pointer}
 .lista li:last-child{border-bottom:0}
 .lista small{color:var(--suave);font-size:13px}
+.codigo{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.codigo label{margin:0;font-size:12px}
+.codigo input{padding:9px 4px;text-align:center;font-size:16px}
 .vacio{text-align:center;color:var(--suave);margin-top:60px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
@@ -68,7 +71,7 @@ input[type=file]{display:none}
 
 <script>
 'use strict';
-const VERSION = 'v1';
+const VERSION = 'v3';
 const SIGPAC_URL = 'https://sigpac-hubcloud.es/ogcapi/collections/recintos/items';
 const CAMPOS = 'provincia,municipio,agregado,zona,poligono,parcela,recinto,dn_surface,pendiente_media,altitud';
 const REPARTOS = [100, 75, 50, 25, 0];
@@ -130,7 +133,9 @@ function nuevaParcela() {
     superficieHa: 0, altitudM: 0, pendientePct: 0, esp1: '', esp2: '', esp3: '', forestal: 100, comentarios: '' };
 }
 const tieneSigpac = p => p.poligono && p.parcela;
-const referencia = p => tieneSigpac(p) ? [p.provincia, p.municipio, p.agregado, p.zona, p.poligono, p.parcela, p.recinto].join(':') : '';
+const CAMPOS_NUM = ['provincia', 'municipio', 'poligono', 'parcela', 'recinto'];
+// Provincia-Municipio-Polígono-Parcela-Recinto (agregado y zona se guardan aparte, casi siempre son 0).
+const referencia = p => tieneSigpac(p) ? [p.provincia, p.municipio, p.poligono, p.parcela, p.recinto].join('-') : '';
 const titulo = p => p.nombre || (tieneSigpac(p) ? `Pol. ${p.poligono} Parc. ${p.parcela} Rec. ${p.recinto}` : 'Sin nombre');
 
 /* ---------- estado de pantalla ---------- */
@@ -179,6 +184,16 @@ async function vistaForm(id, nueva) {
         <div class="fila"><button id="bGPS">📍 Localizar con GPS</button><button id="bSig" class="sec">Consultar SIGPAC</button></div>
         <p id="estado" class="estado"></p><dl id="ubic"></dl>
       </section>
+      <section><h2>Código SIGPAC</h2>
+        <div class="codigo">
+          <label>Provincia<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="provincia" value="${actual.provincia || ''}"></label>
+          <label>Municipio<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="municipio" value="${actual.municipio || ''}"></label>
+          <label>Polígono<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="poligono" value="${actual.poligono || ''}"></label>
+          <label>Parcela<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="parcela" value="${actual.parcela || ''}"></label>
+          <label>Recinto<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="recinto" value="${actual.recinto || ''}"></label>
+        </div>
+        <p id="refSig" class="estado"></p>
+      </section>
       <section><h2>Parcela</h2>
         <label>Nombre<input data-campo="nombre" value="${esc(actual.nombre)}" autocomplete="off"></label>
         <label>Descripción<textarea data-campo="descripcion" rows="3">${esc(actual.descripcion)}</textarea></label>
@@ -205,7 +220,9 @@ async function vistaForm(id, nueva) {
   $('main').addEventListener('input', e => {
     const c = e.target.dataset && e.target.dataset.campo;
     if (!c) return;
-    actual[c] = c === 'forestal' ? Number(e.target.value) : e.target.value;
+    if (c === 'forestal') actual[c] = Number(e.target.value);
+    else if (CAMPOS_NUM.includes(c)) { actual[c] = parseInt(e.target.value.replace(/\D/g, ''), 10) || 0; pintarUbicacion(); }
+    else actual[c] = e.target.value;
     if (c === 'nombre') $('#tit').textContent = titulo(actual);
     programarGuardado();
   });
@@ -236,13 +253,17 @@ function pintarUbicacion() {
   if (p.lat || p.lon) {
     f.push(['Coordenadas', `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`], ['Precisión GPS', `±${Math.round(p.precision)} m`]);
   }
-  if (tieneSigpac(p)) {
-    f.push(['Referencia SIGPAC', referencia(p)], ['Pol. / parc. / rec.', `${p.poligono} / ${p.parcela} / ${p.recinto}`]);
-    if (p.superficieHa) f.push(['Superficie', p.superficieHa.toFixed(2) + ' ha']);
-    if (p.altitudM) f.push(['Altitud', Math.round(p.altitudM) + ' m']);
-    if (p.pendientePct) f.push(['Pendiente media', p.pendientePct.toFixed(1) + ' %']);
-  }
+  if (p.superficieHa) f.push(['Superficie', p.superficieHa.toFixed(2) + ' ha']);
+  if (p.altitudM) f.push(['Altitud', Math.round(p.altitudM) + ' m']);
+  if (p.pendientePct) f.push(['Pendiente media', p.pendientePct.toFixed(1) + ' %']);
   $('#ubic').innerHTML = f.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const r = $('#refSig');
+  if (r) r.textContent = tieneSigpac(p) ? 'Referencia: ' + referencia(p) : '';
+}
+
+// Rellena las casillas del código SIGPAC con los valores actuales.
+function pintarCodigo() {
+  CAMPOS_NUM.forEach(c => { const i = $(`[data-campo=${c}]`); if (i) i.value = actual[c] || ''; });
 }
 
 /* ---------- GPS ---------- */
@@ -295,11 +316,25 @@ async function consultarSigpac() {
   setEstado('Consultando SIGPAC…');
   const d = 0.00001; // ~1 m alrededor del punto
   const bbox = [actual.lon - d, actual.lat - d, actual.lon + d, actual.lat + d].map(v => v.toFixed(7)).join(',');
-  const url = `${SIGPAC_URL}?f=json&bbox=${bbox}&limit=5&properties=${CAMPOS}&skipGeometry=true`;
+  // Se prueban varias formas de la petición, de la más sencilla a la más completa,
+  // porque no se conoce con certeza cuál acepta el servidor.
+  const intentos = [
+    `f=json&bbox=${bbox}&limit=5`,
+    `f=json&bbox=${bbox}&limit=5&skipGeometry=true`,
+    `f=json&bbox=${bbox}&bbox-crs-epsg=4258&limit=5`,
+    `bbox=${bbox}&limit=5`,
+    `f=json&bbox=${bbox}&limit=5&properties=${CAMPOS}&skipGeometry=true`
+  ];
   try {
-    const r = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json();
+    let j = null, ultimo = '';
+    for (const q of intentos) {
+      const r = await fetch(`${SIGPAC_URL}?${q}`, { headers: { Accept: 'application/json' } });
+      if (r.ok) { j = await r.json(); break; }
+      let cuerpo = '';
+      try { cuerpo = (await r.text()).replace(/\s+/g, ' ').slice(0, 250); } catch (_) {}
+      ultimo = `HTTP ${r.status} con «${q.replace(bbox, 'bbox')}»${cuerpo ? ' → ' + cuerpo : ''}`;
+    }
+    if (!j) throw new Error(ultimo);
     const f = (j.features || [])[0];
     if (!f) { setEstado('SIGPAC no devuelve ningún recinto en este punto.', true); return; }
     const q = {};
@@ -315,6 +350,7 @@ async function consultarSigpac() {
     $('#tit').textContent = titulo(actual);
     await guardarYa();
     pintarUbicacion();
+    pintarCodigo();
     setEstado('Listo. Recinto SIGPAC identificado.');
   } catch (e) {
     setEstado('GPS guardado, pero no se pudo consultar SIGPAC (¿sin cobertura?). Reintenta con «Consultar SIGPAC». Detalle: ' + (e.message || e), true);
