@@ -31,7 +31,7 @@ main{padding:14px;max-width:640px;margin:0 auto}
 section{background:var(--tarjeta);border-radius:12px;padding:12px 14px;margin-bottom:14px}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--suave);margin:0 0 8px}
 label{display:block;font-size:14px;color:var(--suave);margin-bottom:10px}
-input:not([type=radio]):not([type=file]),textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--texto);
+select,input:not([type=radio]):not([type=file]),textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--texto);
   background:var(--fondo);border:1px solid var(--linea);border-radius:8px}
 textarea{resize:vertical}
 button,.btn{font:inherit;font-weight:600;padding:10px 14px;border:0;border-radius:10px;background:var(--verde);color:var(--verde-t);cursor:pointer;display:inline-block}
@@ -53,6 +53,13 @@ dt{color:var(--suave)} dd{margin:0;text-align:right;word-break:break-word}
 .codigo{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .codigo label{margin:0;font-size:12px}
 .codigo input{padding:9px 4px;text-align:center;font-size:16px}
+.lista li.conSel{flex-direction:row;align-items:center;gap:12px}
+.lista li.conSel>div{display:flex;flex-direction:column;gap:2px}
+.casilla{font-size:24px;line-height:1;color:var(--verde)}
+button.peligro2{background:var(--rojo);color:#fff}
+.barra{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;justify-content:space-between;
+  padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--fondo);border-top:1px solid var(--linea)}
+.barra button{flex:1}
 .vacio{text-align:center;color:var(--suave);margin-top:60px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
@@ -71,7 +78,7 @@ input[type=file]{display:none}
 
 <script>
 'use strict';
-const VERSION = 'v3';
+const VERSION = 'v5';
 const SIGPAC_URL = 'https://sigpac-hubcloud.es/ogcapi/collections/recintos/items';
 const CAMPOS = 'provincia,municipio,agregado,zona,poligono,parcela,recinto,dn_surface,pendiente_media,altitud';
 const REPARTOS = [100, 75, 50, 25, 0];
@@ -91,11 +98,12 @@ const fechaCorta = () => new Date().toISOString().slice(0, 10);
 /* ---------- almacenamiento (IndexedDB) ---------- */
 function abrirDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('parcelas', 1);
+    const r = indexedDB.open('parcelas', 2);
     r.onupgradeneeded = () => {
       const db = r.result;
-      db.createObjectStore('parcelas', { keyPath: 'id' });
-      db.createObjectStore('fotos', { keyPath: 'id' }).createIndex('parcelaId', 'parcelaId');
+      if (!db.objectStoreNames.contains('parcelas')) db.createObjectStore('parcelas', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('fotos')) db.createObjectStore('fotos', { keyPath: 'id' }).createIndex('parcelaId', 'parcelaId');
+      if (!db.objectStoreNames.contains('proyectos')) db.createObjectStore('proyectos', { keyPath: 'id' });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -116,6 +124,16 @@ async function op(store, modo, fn) {
 }
 const todas = () => op('parcelas', 'readonly', s => s.getAll());
 const guardarParcela = p => op('parcelas', 'readwrite', s => s.put(p));
+const todosProyectos = async () => (await op('proyectos', 'readonly', s => s.getAll())).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+const guardarProyecto = x => op('proyectos', 'readwrite', s => s.put(x));
+const borrarProyectoReg = id => op('proyectos', 'readwrite', s => s.delete(id));
+async function crearProyecto() {
+  const n = (prompt('Nombre del proyecto:') || '').trim();
+  if (!n) return null;
+  const x = { id: uid(), nombre: n, fecha: Date.now() };
+  await guardarProyecto(x);
+  return x;
+}
 const fotosDe = id => op('fotos', 'readonly', s => s.index('parcelaId').getAll(id));
 const todasFotos = () => op('fotos', 'readonly', s => s.getAll());
 const borrarFoto = id => op('fotos', 'readwrite', s => s.delete(id));
@@ -127,8 +145,8 @@ const borrarFotosDe = id => op('fotos', 'readwrite', s => {
 const borrarParcela = async id => { await borrarFotosDe(id); await op('parcelas', 'readwrite', s => s.delete(id)); };
 
 /* ---------- modelo ---------- */
-function nuevaParcela() {
-  return { id: uid(), fecha: Date.now(), nombre: '', descripcion: '', lat: 0, lon: 0, precision: 0,
+function nuevaParcela(proyectoId = '') {
+  return { id: uid(), proyectoId, fecha: Date.now(), nombre: '', descripcion: '', lat: 0, lon: 0, precision: 0,
     provincia: 0, municipio: 0, agregado: 0, zona: 0, poligono: 0, parcela: 0, recinto: 0,
     superficieHa: 0, altitudM: 0, pendientePct: 0, esp1: '', esp2: '', esp3: '', forestal: 100, comentarios: '' };
 }
@@ -146,29 +164,140 @@ let urlsFotos = [];
 function programarGuardado() { clearTimeout(temporizador); temporizador = setTimeout(guardarYa, 400); }
 async function guardarYa() { clearTimeout(temporizador); if (actual) await guardarParcela(actual); }
 
-/* ---------- vista: lista ---------- */
-async function vistaLista() {
-  actual = null;
-  const ps = (await todas()).sort((a, b) => b.fecha - a.fecha);
+/* ---------- vistas: proyectos y lista de parcelas ---------- */
+let proyActual = null;   // null = pantalla de proyectos · 'sin' = parcelas sin proyecto · id = un proyecto
+let modoSel = false;
+const sel = new Set();
+
+async function vistaProyectos() {
+  proyActual = null; modoSel = false; sel.clear(); actual = null;
+  const [ps, pr] = await Promise.all([todas(), todosProyectos()]);
+  const ids = new Set(pr.map(x => x.id));
+  const cuenta = {};
+  ps.forEach(p => { const k = ids.has(p.proyectoId) ? p.proyectoId : 'sin'; cuenta[k] = (cuenta[k] || 0) + 1; });
+  const fila = (id, nombre, n) => `<li data-id="${id}"><b>${esc(nombre)}</b><small>${n} parcela${n === 1 ? '' : 's'}</small></li>`;
   $('#app').innerHTML = `
-    <header><h1>Parcelas</h1>
-      <div class="acciones"><button id="bCopia" class="sec">Copia</button><button id="bNueva">+ Nueva</button></div>
+    <header><h1>Proyectos</h1>
+      <div class="acciones"><button id="bCopia" class="sec">Copia</button><button id="bProyNuevo">+ Proyecto</button></div>
     </header>
     <main>
-      ${ps.length ? `<ul class="lista">${ps.map(p => `
-        <li data-id="${p.id}"><b>${esc(titulo(p))}</b>
-          ${referencia(p) ? `<small>${esc(referencia(p))}</small>` : ''}
-          <small>${p.forestal} % forestal · ${100 - p.forestal} % pastos</small></li>`).join('')}</ul>`
-        : '<p class="vacio">Sin parcelas.<br>Pulsa «+ Nueva» para registrar<br>la parcela donde estás.</p>'}
+      ${pr.length || cuenta.sin ? `<ul class="lista">
+        ${pr.map(x => fila(x.id, x.nombre, cuenta[x.id] || 0)).join('')}
+        ${cuenta.sin ? fila('sin', 'Sin proyecto', cuenta.sin) : ''}</ul>`
+        : '<p class="vacio">Aún no hay proyectos.<br>Pulsa «+ Proyecto» para crear el primero.</p>'}
+      <section style="margin-top:14px"><button id="bRapida" class="sec" style="width:100%">📍 Nueva parcela sin proyecto</button></section>
       <p class="version">Parcelas ${VERSION}</p>
     </main>`;
-  $('#bNueva').onclick = async () => {
-    const p = nuevaParcela();
-    await guardarParcela(p);
-    await vistaForm(p.id, true);
-  };
+  document.querySelectorAll('.lista li').forEach(li => li.onclick = () => { proyActual = li.dataset.id; vistaLista(); });
   $('#bCopia').onclick = menuCopia;
-  document.querySelectorAll('.lista li').forEach(li => li.onclick = () => vistaForm(li.dataset.id, false));
+  $('#bProyNuevo').onclick = async () => { const x = await crearProyecto(); if (x) { proyActual = x.id; vistaLista(); } };
+  $('#bRapida').onclick = async () => { proyActual = 'sin'; const p = nuevaParcela(''); await guardarParcela(p); await vistaForm(p.id, true); };
+}
+
+async function vistaLista() {
+  if (proyActual === null) return vistaProyectos();
+  actual = null;
+  const [todasPs, pr] = await Promise.all([todas(), todosProyectos()]);
+  const ids = new Set(pr.map(x => x.id));
+  const proy = pr.find(x => x.id === proyActual);
+  if (proyActual !== 'sin' && !proy) return vistaProyectos();
+  const ps = todasPs
+    .filter(p => proyActual === 'sin' ? !ids.has(p.proyectoId) : p.proyectoId === proyActual)
+    .sort((a, b) => b.fecha - a.fecha);
+  const nombreProy = proyActual === 'sin' ? 'Sin proyecto' : proy.nombre;
+  const n = sel.size;
+
+  const cab = modoSel
+    ? `<header><button id="bCancelar" class="sec">Cancelar</button><h1>${n ? n + ' seleccionada' + (n > 1 ? 's' : '') : 'Selecciona'}</h1></header>`
+    : `<header><button id="bProy" class="sec">‹ Proyectos</button><h1>${esc(nombreProy)}</h1>
+         <div class="acciones">${ps.length ? '<button id="bSel" class="sec">Elegir</button>' : ''}<button id="bNueva">+ Nueva</button></div></header>`;
+  const barra = modoSel
+    ? `<div class="barra"><button id="bTodas" class="sec">Todas</button><button id="bMover" class="sec" ${n ? '' : 'disabled'}>Mover</button><button id="bElim" class="peligro2" ${n ? '' : 'disabled'}>Eliminar</button></div>`
+    : '';
+
+  $('#app').innerHTML = `${cab}
+    <main style="${modoSel ? 'padding-bottom:90px' : ''}">
+      ${ps.length ? `<ul class="lista">${ps.map(p => `
+        <li data-id="${p.id}" class="${modoSel ? 'conSel' : ''}">
+          ${modoSel ? `<span class="casilla">${sel.has(p.id) ? '☑' : '☐'}</span>` : ''}
+          <div><b>${esc(titulo(p))}</b>
+          ${referencia(p) ? `<small>${esc(referencia(p))}</small>` : ''}
+          <small>${p.forestal} % forestal · ${100 - p.forestal} % pastos</small></div></li>`).join('')}</ul>`
+        : '<p class="vacio">Sin parcelas.<br>Pulsa «+ Nueva» para registrar<br>la parcela donde estás.</p>'}
+      ${!modoSel && proyActual !== 'sin' ? `<section style="margin-top:14px"><div class="fila">
+          <button id="bRen" class="sec">Renombrar proyecto</button><button id="bElimProy" class="sec">Eliminar proyecto</button></div></section>` : ''}
+      <p class="version">Parcelas ${VERSION}</p>
+    </main>${barra}`;
+
+  document.querySelectorAll('.lista li').forEach(li => li.onclick = () => {
+    const id = li.dataset.id;
+    if (!modoSel) return vistaForm(id, false);
+    sel.has(id) ? sel.delete(id) : sel.add(id);
+    vistaLista();
+  });
+
+  if (modoSel) {
+    $('#bCancelar').onclick = () => { modoSel = false; sel.clear(); vistaLista(); };
+    $('#bTodas').onclick = () => {
+      if (sel.size === ps.length) sel.clear(); else ps.forEach(p => sel.add(p.id));
+      vistaLista();
+    };
+    $('#bMover').onclick = async () => {
+      const destino = await elegirProyecto(pr, `Mover ${sel.size} parcela${sel.size > 1 ? 's' : ''} a…`);
+      if (destino === null) return;
+      for (const id of [...sel]) {
+        const p = todasPs.find(x => x.id === id);
+        if (p) { p.proyectoId = destino; await guardarParcela(p); }
+      }
+      sel.clear(); modoSel = false;
+      vistaLista();
+    };
+    $('#bElim').onclick = async () => {
+      const k = sel.size;
+      if (!k || !confirm(`¿Eliminar ${k} parcela${k > 1 ? 's' : ''} y sus fotos? No se puede deshacer.`)) return;
+      for (const id of [...sel]) await borrarParcela(id);
+      sel.clear(); modoSel = false;
+      vistaLista();
+    };
+  } else {
+    $('#bProy').onclick = vistaProyectos;
+    $('#bNueva').onclick = async () => {
+      const p = nuevaParcela(proyActual === 'sin' ? '' : proyActual);
+      await guardarParcela(p);
+      await vistaForm(p.id, true);
+    };
+    const b = $('#bSel'); if (b) b.onclick = () => { modoSel = true; sel.clear(); vistaLista(); };
+    const r = $('#bRen');
+    if (r) r.onclick = async () => {
+      const nn = (prompt('Nuevo nombre del proyecto:', proy.nombre) || '').trim();
+      if (!nn) return;
+      proy.nombre = nn; await guardarProyecto(proy); vistaLista();
+    };
+    const e = $('#bElimProy');
+    if (e) e.onclick = async () => {
+      const k = ps.length;
+      if (!confirm(`¿Eliminar el proyecto «${proy.nombre}»?` + (k ? `\nSus ${k} parcela${k > 1 ? 's' : ''} NO se borran: pasan a «Sin proyecto».` : ''))) return;
+      for (const p of todasPs.filter(x => x.proyectoId === proy.id)) { p.proyectoId = ''; await guardarParcela(p); }
+      await borrarProyectoReg(proy.id);
+      vistaProyectos();
+    };
+  }
+}
+
+// Ventana para elegir un proyecto de destino. Devuelve el id ('' = sin proyecto) o null si se cancela.
+function elegirProyecto(pr, texto) {
+  return new Promise(res => {
+    mostrarVisor(`<div class="caja"><p><b>${esc(texto)}</b></p>
+      <select id="mSel">${pr.map(x => `<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}
+        <option value="">Sin proyecto</option><option value="__nuevo">➕ Nuevo proyecto…</option></select>
+      <button id="mOk">Aceptar</button><button id="mNo" class="sec">Cancelar</button></div>`);
+    $('#mNo').onclick = () => { cerrarVisor(); res(null); };
+    $('#mOk').onclick = async () => {
+      let v = $('#mSel').value;
+      if (v === '__nuevo') { const x = await crearProyecto(); if (!x) return; v = x.id; }
+      cerrarVisor(); res(v);
+    };
+  });
 }
 
 /* ---------- vista: formulario ---------- */
@@ -176,9 +305,10 @@ async function vistaForm(id, nueva) {
   const ps = await todas();
   actual = ps.find(p => p.id === id);
   if (!actual) return vistaLista();
+  const proys = await todosProyectos();
 
   $('#app').innerHTML = `
-    <header><button id="bAtras" class="sec">‹ Parcelas</button><h1 id="tit">${esc(titulo(actual))}</h1></header>
+    <header><button id="bAtras" class="sec">‹ Atrás</button><h1 id="tit">${esc(titulo(actual))}</h1></header>
     <main>
       <section><h2>Ubicación y SIGPAC</h2>
         <div class="fila"><button id="bGPS">📍 Localizar con GPS</button><button id="bSig" class="sec">Consultar SIGPAC</button></div>
@@ -193,6 +323,13 @@ async function vistaForm(id, nueva) {
           <label>Recinto<input type="text" inputmode="numeric" pattern="[0-9]*" data-campo="recinto" value="${actual.recinto || ''}"></label>
         </div>
         <p id="refSig" class="estado"></p>
+      </section>
+      <section><h2>Proyecto</h2>
+        <select id="selProy">
+          <option value="" ${!proys.some(x => x.id === actual.proyectoId) ? 'selected' : ''}>Sin proyecto</option>
+          ${proys.map(x => `<option value="${x.id}" ${x.id === actual.proyectoId ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}
+          <option value="__nuevo">➕ Nuevo proyecto…</option>
+        </select>
       </section>
       <section><h2>Parcela</h2>
         <label>Nombre<input data-campo="nombre" value="${esc(actual.nombre)}" autocomplete="off"></label>
@@ -226,7 +363,23 @@ async function vistaForm(id, nueva) {
     if (c === 'nombre') $('#tit').textContent = titulo(actual);
     programarGuardado();
   });
-  $('#bAtras').onclick = async () => { await guardarYa(); vistaLista(); };
+  $('#bAtras').onclick = async () => {
+    await guardarYa();
+    const pr = await todosProyectos();
+    proyActual = pr.some(x => x.id === actual.proyectoId) ? actual.proyectoId : 'sin';
+    vistaLista();
+  };
+  $('#selProy').onchange = async e => {
+    let v = e.target.value;
+    if (v === '__nuevo') {
+      const x = await crearProyecto();
+      if (!x) { e.target.value = actual.proyectoId || ''; return; }
+      e.target.insertBefore(new Option(x.nombre, x.id), e.target.querySelector('option[value=""]'));
+      v = x.id; e.target.value = v;
+    }
+    actual.proyectoId = v;
+    programarGuardado();
+  };
   $('#bGPS').onclick = localizar;
   $('#bSig').onclick = () => consultarSigpac();
   $('#inFotos').onchange = async e => { await anadirFotos([...e.target.files]); e.target.value = ''; };
@@ -425,8 +578,9 @@ function csvCelda(v) { return '"' + String(v ?? '').replace(/"/g, '""') + '"'; }
 async function exportarCsv() {
   const ps = (await todas()).sort((a, b) => a.fecha - b.fecha);
   const fotos = await todasFotos();
-  const cab = ['Nombre','Descripcion','Fecha','Latitud','Longitud','Precision_m','Provincia','Municipio','Agregado','Zona','Poligono','Parcela','Recinto','Superficie_ha','Altitud_m','Pendiente_pct','Especie1','Especie2','Especie3','Pct_forestal','Pct_pastos','Comentarios','N_fotos'];
-  const filas = ps.map(p => [p.nombre, p.descripcion, new Date(p.fecha).toISOString().slice(0, 10), p.lat, p.lon, Math.round(p.precision),
+  const pm = Object.fromEntries((await todosProyectos()).map(x => [x.id, x.nombre]));
+  const cab = ['Proyecto','Nombre','Descripcion','Fecha','Latitud','Longitud','Precision_m','Provincia','Municipio','Agregado','Zona','Poligono','Parcela','Recinto','Superficie_ha','Altitud_m','Pendiente_pct','Especie1','Especie2','Especie3','Pct_forestal','Pct_pastos','Comentarios','N_fotos'];
+  const filas = ps.map(p => [pm[p.proyectoId] || '', p.nombre, p.descripcion, new Date(p.fecha).toISOString().slice(0, 10), p.lat, p.lon, Math.round(p.precision),
     p.provincia, p.municipio, p.agregado, p.zona, p.poligono, p.parcela, p.recinto, p.superficieHa.toFixed(4), Math.round(p.altitudM), p.pendientePct.toFixed(1),
     p.esp1, p.esp2, p.esp3, p.forestal, 100 - p.forestal, p.comentarios, fotos.filter(f => f.parcelaId === p.id).length].map(csvCelda).join(';'));
   const csv = '﻿' + [cab.map(csvCelda).join(';'), ...filas].join('\r\n');
@@ -436,7 +590,7 @@ const blobADataUrl = b => new Promise((res, rej) => { const r = new FileReader()
 async function copiaCompleta() {
   const ps = await todas(), fs = await todasFotos(), fotos = [];
   for (const f of fs) fotos.push({ id: f.id, parcelaId: f.parcelaId, fecha: f.fecha, dataUrl: await blobADataUrl(f.blob) });
-  const json = JSON.stringify({ app: 'parcelas', version: 1, exportado: new Date().toISOString(), parcelas: ps, fotos });
+  const json = JSON.stringify({ app: 'parcelas', version: 2, exportado: new Date().toISOString(), proyectos: await todosProyectos(), parcelas: ps, fotos });
   return new File([json], `parcelas-copia-${fechaCorta()}.json`, { type: 'application/json' });
 }
 async function restaurar(file) {
@@ -444,12 +598,13 @@ async function restaurar(file) {
   try {
     const d = JSON.parse(await file.text());
     if (d.app !== 'parcelas') throw new Error('No es una copia de esta app.');
+    for (const x of d.proyectos || []) await guardarProyecto(x);
     for (const p of d.parcelas || []) await guardarParcela(p);
     for (const f of d.fotos || []) {
       const blob = await (await fetch(f.dataUrl)).blob();
       await op('fotos', 'readwrite', s => s.put({ id: f.id, parcelaId: f.parcelaId, fecha: f.fecha, blob }));
     }
-    cerrarVisor(); vistaLista();
+    cerrarVisor(); vistaProyectos();
   } catch (err) { e.textContent = 'Error al restaurar: ' + (err.message || err); e.classList.add('error'); }
 }
 function descargar(file) {
@@ -474,7 +629,7 @@ async function entregar(file) {
 /* ---------- arranque ---------- */
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-vistaLista();
+vistaProyectos();
 </script>
 </body>
 </html>
