@@ -1,6 +1,6 @@
 // Service worker: permite abrir la app sin cobertura.
 // Estrategia "red primero": si hay conexión se descarga la versión nueva; si no, se usa la guardada.
-const CACHE = 'parcelas-v1';
+const CACHE = 'parcelas-v3';
 const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -21,7 +21,7 @@ self.addEventListener('fetch', e => {
   // Solo ficheros propios de la app; las consultas a SIGPAC van siempre a la red.
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then(r => {
         const copia = r.clone();
         caches.open(CACHE).then(c => c.put(e.request, copia));
