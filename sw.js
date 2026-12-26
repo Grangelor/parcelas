@@ -1,7 +1,7 @@
 // Service worker: permite abrir la app sin cobertura.
 // Estrategia "red primero": si hay conexión se descarga la versión nueva; si no, se usa la guardada.
-const CACHE = 'parcelas-v3';
-const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+const CACHE = 'parcelas-v6';
+const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './leaflet.js', './leaflet.css'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)));

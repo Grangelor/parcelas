@@ -31,7 +31,7 @@ main{padding:14px;max-width:640px;margin:0 auto}
 section{background:var(--tarjeta);border-radius:12px;padding:12px 14px;margin-bottom:14px}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--suave);margin:0 0 8px}
 label{display:block;font-size:14px;color:var(--suave);margin-bottom:10px}
-select,input:not([type=radio]):not([type=file]),textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--texto);
+select,input:not([type=radio]):not([type=file]):not([type=checkbox]),textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--texto);
   background:var(--fondo);border:1px solid var(--linea);border-radius:8px}
 textarea{resize:vertical}
 button,.btn{font:inherit;font-weight:600;padding:10px 14px;border:0;border-radius:10px;background:var(--verde);color:var(--verde-t);cursor:pointer;display:inline-block}
@@ -60,6 +60,14 @@ button.peligro2{background:var(--rojo);color:#fff}
 .barra{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;justify-content:space-between;
   padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--fondo);border-top:1px solid var(--linea)}
 .barra button{flex:1}
+.mapaPantalla{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--fondo)}
+#mapa{flex:1;min-height:0;background:#cfd8cf}
+.mapaBarra{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--linea);background:var(--fondo)}
+.mapaBarra select{display:inline-block;width:auto;margin:0;padding:8px}
+.mapaBarra .estado{margin:6px 0 0;font-size:13px}
+.chk{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--texto);margin:0}
+.chk input{width:20px;height:20px;margin:0;accent-color:var(--verde)}
+#mapInfo button{margin-top:6px;width:100%}
 .vacio{text-align:center;color:var(--suave);margin-top:60px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
@@ -78,7 +86,7 @@ input[type=file]{display:none}
 
 <script>
 'use strict';
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SIGPAC_URL = 'https://sigpac-hubcloud.es/ogcapi/collections/recintos/items';
 const CAMPOS = 'provincia,municipio,agregado,zona,poligono,parcela,recinto,dn_surface,pendiente_media,altitud';
 const REPARTOS = [100, 75, 50, 25, 0];
@@ -185,11 +193,13 @@ async function vistaProyectos() {
         ${pr.map(x => fila(x.id, x.nombre, cuenta[x.id] || 0)).join('')}
         ${cuenta.sin ? fila('sin', 'Sin proyecto', cuenta.sin) : ''}</ul>`
         : '<p class="vacio">Aún no hay proyectos.<br>Pulsa «+ Proyecto» para crear el primero.</p>'}
+      <section style="margin-top:14px"><button id="bMapaTodas" class="sec" style="width:100%">🗺️ Mapa de todas las parcelas</button></section>
       <section style="margin-top:14px"><button id="bRapida" class="sec" style="width:100%">📍 Nueva parcela sin proyecto</button></section>
       <p class="version">Parcelas ${VERSION}</p>
     </main>`;
   document.querySelectorAll('.lista li').forEach(li => li.onclick = () => { proyActual = li.dataset.id; vistaLista(); });
   $('#bCopia').onclick = menuCopia;
+  $('#bMapaTodas').onclick = () => vistaMapa({ todas: true, volver: vistaProyectos });
   $('#bProyNuevo').onclick = async () => { const x = await crearProyecto(); if (x) { proyActual = x.id; vistaLista(); } };
   $('#bRapida').onclick = async () => { proyActual = 'sin'; const p = nuevaParcela(''); await guardarParcela(p); await vistaForm(p.id, true); };
 }
@@ -224,6 +234,7 @@ async function vistaLista() {
           ${referencia(p) ? `<small>${esc(referencia(p))}</small>` : ''}
           <small>${p.forestal} % forestal · ${100 - p.forestal} % pastos</small></div></li>`).join('')}</ul>`
         : '<p class="vacio">Sin parcelas.<br>Pulsa «+ Nueva» para registrar<br>la parcela donde estás.</p>'}
+      ${!modoSel && ps.length ? `<section style="margin-top:14px"><button id="bMapaProy" class="sec" style="width:100%">🗺️ Ver en mapa</button></section>` : ''}
       ${!modoSel && proyActual !== 'sin' ? `<section style="margin-top:14px"><div class="fila">
           <button id="bRen" class="sec">Renombrar proyecto</button><button id="bElimProy" class="sec">Eliminar proyecto</button></div></section>` : ''}
       <p class="version">Parcelas ${VERSION}</p>
@@ -267,6 +278,7 @@ async function vistaLista() {
       await vistaForm(p.id, true);
     };
     const b = $('#bSel'); if (b) b.onclick = () => { modoSel = true; sel.clear(); vistaLista(); };
+    const bm = $('#bMapaProy'); if (bm) bm.onclick = () => vistaMapa({ proyecto: proyActual, volver: vistaLista });
     const r = $('#bRen');
     if (r) r.onclick = async () => {
       const nn = (prompt('Nuevo nombre del proyecto:', proy.nombre) || '').trim();
@@ -311,7 +323,7 @@ async function vistaForm(id, nueva) {
     <header><button id="bAtras" class="sec">‹ Atrás</button><h1 id="tit">${esc(titulo(actual))}</h1></header>
     <main>
       <section><h2>Ubicación y SIGPAC</h2>
-        <div class="fila"><button id="bGPS">📍 Localizar con GPS</button><button id="bSig" class="sec">Consultar SIGPAC</button></div>
+        <div class="fila"><button id="bGPS">📍 Localizar con GPS</button><button id="bSig" class="sec">Consultar SIGPAC</button><button id="bMapa" class="sec">🗺️ Mapa</button></div>
         <p id="estado" class="estado"></p><dl id="ubic"></dl>
       </section>
       <section><h2>Código SIGPAC</h2>
@@ -382,6 +394,7 @@ async function vistaForm(id, nueva) {
   };
   $('#bGPS').onclick = localizar;
   $('#bSig').onclick = () => consultarSigpac();
+  $('#bMapa').onclick = async () => { await guardarYa(); const id = actual.id; vistaMapa({ id, volver: () => vistaForm(id, false) }); };
   $('#inFotos').onchange = async e => { await anadirFotos([...e.target.files]); e.target.value = ''; };
   $('#bBorrar').onclick = async () => {
     if (!confirm('¿Eliminar esta parcela y sus fotos?')) return;
@@ -624,6 +637,186 @@ async function entregar(file) {
     try { if (puede()) await navigator.share({ files: [file] }); else descargar(file); }
     catch (e) { if (e.name !== 'AbortError') descargar(file); }
   };
+}
+
+/* ---------- mapa: ortofoto / cartografía + parcelas SIGPAC + ubicación ---------- */
+const BASES = {
+  orto: { nombre: 'Ortofoto (PNOA)', maxNative: 19,
+    url: 'https://www.ign.es/wmts/pnoa-ma?request=GetTile&service=WMTS&version=1.0.0&Layer=OI.OrthoimageCoverage&Style=default&Format=image/jpeg&TileMatrixSet=GoogleMapsCompatible&TileMatrix={z}&TileRow={y}&TileCol={x}',
+    attr: 'PNOA cedido por © Instituto Geográfico Nacional' },
+  carto: { nombre: 'Cartografía (IGN)', maxNative: 19,
+    url: 'https://www.ign.es/wmts/ign-base?service=WMTS&request=GetTile&version=1.0.0&Format=image/jpeg&layer=IGNBaseTodo&style=default&tilematrixset=GoogleMapsCompatible&TileMatrix={z}&TileRow={y}&TileCol={x}',
+    attr: '© Instituto Geográfico Nacional de España' },
+  topo: { nombre: 'Topográfico (MTN)', maxNative: 17,
+    url: 'https://www.ign.es/wmts/mapa-raster?request=getTile&layer=MTN&TileMatrixSet=GoogleMapsCompatible&format=image/jpeg&TileMatrix={z}&TileCol={x}&TileRow={y}',
+    attr: '© Instituto Geográfico Nacional de España' }
+};
+// Servicio WMS de SIGPAC (FEGA). Se desconoce el nombre exacto de la capa de parcelas:
+// se prueban las combinaciones habituales y se usa la primera que responde con una imagen.
+const SIGPAC_WMS = {
+  urls: ['https://wms.mapa.gob.es/sigpac/wms', 'https://sigpac-hubcloud.es/wms'],
+  variantes: [{ srs: 'EPSG:4326', ver: '1.1.1' }, { srs: 'EPSG:3857', ver: '1.1.1' }, { srs: 'EPSG:3857', ver: '1.3.0' }],
+  parcela: ['AU.Sigpac:parcela', 'parcela', 'PARCELA', 'AU.Sigpac:Parcela', 'AU.Sigpac.parcela', 'Parcela', 'parcelas'],
+  recinto: ['AU.Sigpac:recinto', 'recinto', 'RECINTO']
+};
+
+let mapa = null, posWatch = null, mapaVolver = null;
+
+function cargarLeaflet() {
+  if (window.L) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'leaflet.css'; document.head.appendChild(l);
+    const sc = document.createElement('script'); sc.src = 'leaflet.js';
+    sc.onload = res; sc.onerror = () => rej(new Error('No se pudo cargar el mapa. Ábrelo una vez con conexión.'));
+    document.head.appendChild(sc);
+  });
+}
+function cerrarMapa() {
+  if (posWatch !== null) { navigator.geolocation.clearWatch(posWatch); posWatch = null; }
+  if (mapa) { mapa.remove(); mapa = null; }
+}
+function probarImagen(url, ms = 9000) {
+  return new Promise(res => {
+    const i = new Image();
+    const t = setTimeout(() => { i.src = ''; res(false); }, ms);
+    i.onload = () => { clearTimeout(t); res(true); };
+    i.onerror = () => { clearTimeout(t); res(false); };
+    i.src = url;
+  });
+}
+function urlGetMapPrueba(cfg, c) {
+  const d = 0.0008; let bb;
+  if (cfg.srs === 'EPSG:4326') bb = [c.lng - d, c.lat - d, c.lng + d, c.lat + d];
+  else {
+    const a = L.CRS.EPSG3857.project(L.latLng(c.lat - d, c.lng - d)), b = L.CRS.EPSG3857.project(L.latLng(c.lat + d, c.lng + d));
+    bb = [a.x, a.y, b.x, b.y];
+  }
+  const p = cfg.ver === '1.3.0' ? 'CRS' : 'SRS';
+  return `${cfg.url}?SERVICE=WMS&VERSION=${cfg.ver}&REQUEST=GetMap&LAYERS=${encodeURIComponent(cfg.capa)}&STYLES=&FORMAT=image/png&TRANSPARENT=TRUE&${p}=${cfg.srs}&BBOX=${bb.join(',')}&WIDTH=256&HEIGHT=256`;
+}
+// Una capa válida devuelve una imagen (aunque esté vacía); un nombre inválido devuelve un XML de error.
+async function descubrirWms(c) {
+  const probar = cfg => probarImagen(urlGetMapPrueba(cfg, c));
+  let guardado = null;
+  try { guardado = JSON.parse(localStorage.getItem('sigpacWms')); } catch (_) {}
+  if (guardado && await probar(guardado)) return guardado;
+  const combos = [];
+  for (const [lista, esRecinto] of [[SIGPAC_WMS.parcela, false], [SIGPAC_WMS.recinto, true]])
+    for (const capa of lista) for (const url of SIGPAC_WMS.urls) for (const v of SIGPAC_WMS.variantes)
+      combos.push({ url, capa, srs: v.srs, ver: v.ver, esRecinto });
+  const oks = await Promise.all(combos.map(probar));
+  const i = oks.findIndex(Boolean);
+  if (i < 0) return null;
+  try { localStorage.setItem('sigpacWms', JSON.stringify(combos[i])); } catch (_) {}
+  return combos[i];
+}
+
+async function vistaMapa(op) {
+  cerrarMapa();
+  mapaVolver = op.volver || vistaProyectos;
+  const [ps, pr] = await Promise.all([todas(), todosProyectos()]);
+  const ids = new Set(pr.map(x => x.id));
+  const conGPS = p => p.lat || p.lon;
+  let lista = [], foco = null;
+  if (op.id) {
+    foco = ps.find(p => p.id === op.id);
+    const clave = p => ids.has(p.proyectoId) ? p.proyectoId : 'sin';
+    lista = ps.filter(p => foco && (p.id === foco.id || (clave(foco) !== 'sin' && clave(p) === clave(foco))));
+  } else if (op.todas) lista = ps;
+  else lista = ps.filter(p => op.proyecto === 'sin' ? !ids.has(p.proyectoId) : p.proyectoId === op.proyecto);
+  lista = lista.filter(conGPS);
+  const baseGuardada = (() => { try { return localStorage.getItem('baseMapa'); } catch (_) { return null; } })();
+  const baseInicial = BASES[baseGuardada] ? baseGuardada : 'orto';
+
+  $('#app').innerHTML = `<div class="mapaPantalla">
+    <header><button id="bVolver" class="sec">‹ Atrás</button><h1>Mapa</h1></header>
+    <div id="mapa"></div>
+    <div class="mapaBarra">
+      <div class="fila" style="align-items:center">
+        <select id="selBase">${Object.entries(BASES).map(([k, b]) => `<option value="${k}" ${k === baseInicial ? 'selected' : ''}>${b.nombre}</option>`).join('')}</select>
+        <label class="chk"><input type="checkbox" id="chkParc" checked> Parcelas SIGPAC</label>
+        <button id="bPos" class="sec">📍 Mi posición</button>
+      </div>
+      <p id="mapEstado" class="estado"></p>
+      <div id="mapInfo"></div>
+    </div></div>`;
+  const est = (m, err = false) => { const e = $('#mapEstado'); if (e) { e.textContent = m; e.classList.toggle('error', err); } };
+  $('#bVolver').onclick = () => { cerrarMapa(); mapaVolver(); };
+
+  try { await cargarLeaflet(); } catch (e) { est(e.message, true); return; }
+  if (!$('#mapa')) return; // el usuario salió mientras cargaba
+
+  mapa = L.map('mapa', { zoomControl: true, maxZoom: 20, attributionControl: true });
+  mapa.attributionControl.setPrefix(false);
+  let baseLayer = null, tilesOk = 0, tilesErr = 0;
+  const ponerBase = k => {
+    if (baseLayer) mapa.removeLayer(baseLayer);
+    const b = BASES[k];
+    baseLayer = L.tileLayer(b.url, { maxNativeZoom: b.maxNative, maxZoom: 20, attribution: b.attr });
+    baseLayer.on('tileload', () => { tilesOk++; });
+    baseLayer.on('tileerror', () => { if (++tilesErr === 6 && !tilesOk) est('No cargan las teselas del mapa. ¿Hay conexión a internet?', true); });
+    baseLayer.addTo(mapa); baseLayer.setZIndex(1);
+    try { localStorage.setItem('baseMapa', k); } catch (_) {}
+  };
+  ponerBase(baseInicial);
+  $('#selBase').onchange = e => ponerBase(e.target.value);
+
+  // Marcadores de parcelas guardadas
+  const pts = [];
+  const info = p => {
+    $('#mapInfo').innerHTML = `<button id="bAbrir">${esc(titulo(p))}${referencia(p) ? ' · ' + esc(referencia(p)) : ''} ›</button>`;
+    $('#bAbrir').onclick = () => { cerrarMapa(); vistaForm(p.id, false); };
+  };
+  lista.forEach(p => {
+    const ll = [p.lat, p.lon]; pts.push(ll);
+    const esFoco = foco && p.id === foco.id;
+    L.circleMarker(ll, { radius: esFoco ? 10 : 7, color: '#fff', weight: 2, fillColor: esFoco ? '#f5a623' : '#d93025', fillOpacity: 1 })
+      .addTo(mapa).on('click', () => info(p)).bindTooltip(titulo(p), { direction: 'top' });
+  });
+  if (foco && conGPS(foco)) { mapa.setView([foco.lat, foco.lon], 17); info(foco); }
+  else if (pts.length > 1) mapa.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 17 });
+  else if (pts.length === 1) mapa.setView(pts[0], 17);
+  else { mapa.setView([40.4, -3.7], 6); est(op.id ? 'Esta parcela aún no tiene coordenadas GPS.' : 'No hay parcelas con coordenadas. Se muestra tu posición cuando esté disponible.'); }
+
+  // Ubicación actual
+  let yo = null, prec = null, ultimaPos = null, centrar = !pts.length;
+  const seguir = () => {
+    if (!navigator.geolocation || posWatch !== null) return;
+    posWatch = navigator.geolocation.watchPosition(p => {
+      if (!mapa) return;
+      const ll = [p.coords.latitude, p.coords.longitude]; ultimaPos = ll;
+      if (!yo) {
+        prec = L.circle(ll, { radius: p.coords.accuracy, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(mapa);
+        yo = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1, interactive: false }).addTo(mapa);
+      } else { yo.setLatLng(ll); prec.setLatLng(ll); prec.setRadius(p.coords.accuracy); }
+      if (centrar) { mapa.setView(ll, Math.max(mapa.getZoom(), 16)); centrar = false; }
+    }, e => est(mensajeGPS(e), true), { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  };
+  $('#bPos').onclick = () => { if (ultimaPos) mapa.setView(ultimaPos, Math.max(mapa.getZoom(), 17)); else { centrar = true; est('Buscando tu posición…'); seguir(); } };
+  seguir();
+
+  // Capa de parcelas SIGPAC
+  let capaParc = null, cfgParc = null;
+  const mostrarParc = async () => {
+    if (!cfgParc) {
+      est('Buscando la capa de parcelas SIGPAC…');
+      cfgParc = await descubrirWms(mapa.getCenter());
+      if (!mapa) return;
+      if (!cfgParc) { est('Las parcelas SIGPAC no están disponibles ahora mismo (el servicio no responde). Se verán ortofoto y ubicación.', true); $('#chkParc').checked = false; return; }
+    }
+    capaParc = L.tileLayer.wms(cfgParc.url, {
+      layers: cfgParc.capa, format: 'image/png', transparent: true, version: cfgParc.ver,
+      crs: cfgParc.srs === 'EPSG:4326' ? L.CRS.EPSG4326 : L.CRS.EPSG3857, minZoom: 12, maxZoom: 20,
+      attribution: '© FEGA · SIGPAC'
+    }).addTo(mapa);
+    capaParc.setZIndex(5);
+    est(cfgParc.esRecinto ? 'Solo hay capa de recintos disponible; se muestran recintos. Acércate para verlos.' : 'Parcelas SIGPAC activas. Acércate (zoom 15 o más) para ver los límites.');
+  };
+  $('#chkParc').onchange = async e => {
+    if (e.target.checked) await mostrarParc();
+    else if (capaParc) { mapa.removeLayer(capaParc); capaParc = null; est(''); }
+  };
+  mostrarParc();
 }
 
 /* ---------- arranque ---------- */
